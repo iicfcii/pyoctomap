@@ -739,6 +739,22 @@ cdef class OcTree:
             return self.thisptr.pruneNode(node_ptr)
         else:
             raise TypeError("Expected OcTreeNode")
+
+    def prune(self):
+        """Lossless tree-wide compression: any inner node whose 8 children
+        are leaves with the same value collapses into its parent (which
+        becomes the new leaf). After this call the tree represents the
+        same occupancy function but with fewer leaves. Necessary after
+        `insertPointCloud(..., lazy_eval=True)` runs, since lazy-eval
+        skips the per-update auto-prune that `updateNode()` normally does.
+        """
+        self.thisptr.prune()
+
+    def expand(self):
+        """Reverse of `prune()`: expand all pruned (inner-as-leaf) nodes
+        back into 8 child leaves carrying the parent's value. Expensive
+        on a sparse tree."""
+        self.thisptr.expand()
     
     def nodeHasChildren(self, node):
         """
