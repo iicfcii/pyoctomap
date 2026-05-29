@@ -139,10 +139,7 @@ cdef class OcTree:
                                                  <unsigned int?>depth,
                                                  key)
         if chk:
-            res = OcTreeKey()
-            res.thisptr.k[0] = key.k[0]
-            res.thisptr.k[1] = key.k[1]
-            res.thisptr.k[2] = key.k[2]
+            res = OcTreeKey(key.k[0], key.k[1], key.k[2])
             return chk, res
         else:
             return chk, None
