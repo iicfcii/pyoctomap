@@ -457,6 +457,11 @@ cdef class SimpleLeafIterator:
     cdef int _current_depth
     cdef object _current_color
     cdef unsigned int _current_timestamp
+    # log_odds and occupancy pre-cached in __next__ off the iterator's
+    # already-held node pointer. Avoids the per-leaf `tree.search()` that
+    # the `current_node` lazy property otherwise triggers.
+    cdef double _current_log_odds
+    cdef double _current_occupancy
 
     def __cinit__(self):
         self._tree = None
@@ -476,6 +481,8 @@ cdef class SimpleLeafIterator:
         self._current_depth = 0
         self._current_color = None
         self._current_timestamp = 0
+        self._current_log_odds = 0.0
+        self._current_occupancy = 0.0
 
     def __dealloc__(self):
         # Clean up all iterator pointers that were allocated
@@ -574,6 +581,7 @@ cdef class SimpleLeafIterator:
     def __next__(self):
         """Advance iterator and return self"""
         cdef defs.point3d p
+        cdef defs.OcTreeNode* node_ptr_oc
         cdef defs.ColorOcTreeNode* node_ptr_color
         cdef defs.OcTreeNodeStamped* node_ptr_stamped
         cdef defs.ColorOcTreeNode.Color c
@@ -593,11 +601,25 @@ cdef class SimpleLeafIterator:
         self._current_node = None
         self._current_color = None
         self._current_timestamp = 0
+        self._current_log_odds = 0.0
+        self._current_occupancy = 0.0
 
-        # Extract color/timestamp data based on tree type
-        if self._state.tree_type == 1:  # ColorOcTree
+        # Pre-cache log_odds / occupancy and any type-specific extras
+        # straight off the iterator's already-held node pointer. Avoids
+        # the per-leaf `tree.search()` that `current_node` would
+        # otherwise trigger when callers ask for occupancy.
+        if self._state.tree_type == 0:  # OcTree
+            try:
+                node_ptr_oc = <defs.OcTreeNode*>&deref(deref(<leaf_iterator_ptr>self._state.it_ptr))
+                self._current_log_odds = node_ptr_oc.getLogOdds()
+                self._current_occupancy = node_ptr_oc.getOccupancy()
+            except Exception:
+                pass
+        elif self._state.tree_type == 1:  # ColorOcTree
             try:
                 node_ptr_color = <defs.ColorOcTreeNode*>&deref(deref(<color_leaf_iterator_ptr>self._state.it_ptr))
+                self._current_log_odds = node_ptr_color.getLogOdds()
+                self._current_occupancy = node_ptr_color.getOccupancy()
                 c = node_ptr_color.getColor()
                 self._current_color = (c.r, c.g, c.b)
             except Exception:
@@ -605,13 +627,15 @@ cdef class SimpleLeafIterator:
         elif self._state.tree_type == 2:  # OcTreeStamped
             try:
                 node_ptr_stamped = <defs.OcTreeNodeStamped*>&deref(deref(<stamped_leaf_iterator_ptr>self._state.it_ptr))
+                self._current_log_odds = node_ptr_stamped.getLogOdds()
+                self._current_occupancy = node_ptr_stamped.getOccupancy()
                 self._current_timestamp = node_ptr_stamped.getTimestamp()
             except Exception:
                 self._current_timestamp = 0
 
         # Advance iterator
         _leaf_iterator_advance(&self._state)
-        
+
         # Don't create node here - use lazy property instead for efficiency
 
         return self
@@ -639,7 +663,20 @@ cdef class SimpleLeafIterator:
     def getTimestamp(self):
         """Get timestamp of current node (only for OcTreeStamped). Returns int."""
         return self._current_timestamp
-    
+
+    def getOccupancy(self):
+        """Get the current leaf's occupancy probability (cached, O(1)).
+        Avoids the per-leaf `tree.search()` that `current_node.getOccupancy()`
+        would trigger.
+        """
+        return self._current_occupancy
+
+    def getLogOdds(self):
+        """Get the current leaf's log-odds value (cached, O(1)). Same
+        rationale as `getOccupancy`.
+        """
+        return self._current_log_odds
+
     @property
     def current_node(self):
         """Get the current node wrapper object (lazy evaluation - only searches when accessed)"""
