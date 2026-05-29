@@ -31,16 +31,19 @@ def _octree_read(filename):
     """
     Read the file header, create the appropriate class and deserialize.
     This creates a new octree which you need to delete yourself.
+    Accepts a filesystem path (str) or in-memory .ot bytes that start with
+    the OctoMap magic header.
     """
     cdef defs.istringstream iss
     cdef OcTree tree = OcTree(0.1)
-    cdef string c_filename = filename.encode('utf-8')
+    cdef string c_filename
     cdef defs.OcTree* new_tree = NULL
-    
-    if filename.startswith(b"# Octomap OcTree file"):
+
+    if isinstance(filename, (bytes, bytearray)) and filename.startswith(b"# Octomap OcTree file"):
         iss.str(string(<char*?>filename, len(filename)))
         new_tree = <defs.OcTree*>tree.thisptr.read(<defs.istream&?>iss)
     else:
+        c_filename = filename.encode('utf-8')
         new_tree = <defs.OcTree*>tree.thisptr.read(c_filename)
     
     if new_tree != NULL:
