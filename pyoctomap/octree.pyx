@@ -352,6 +352,46 @@ cdef class OcTree:
             empty_arr = np.concatenate(empty, axis=0)
         return occupied_arr, empty_arr
 
+    def getOccupiedLeaves(self, double occupancy_floor, double max_size=-1.0):
+        """Native C++ walk over all leaves, returning
+        ``(xs, ys, zs, sizes, occupancies)`` as 1-D float32 arrays for every leaf
+        whose occupancy is ``>= occupancy_floor`` (and, when ``max_size > 0``, whose
+        side length is ``<= max_size``).
+
+        Equivalent to a Python ``for it in begin_leafs()`` walk that reads
+        ``getOccupancy``/``getSize``/``getCoordinate`` per leaf, but the entire loop
+        runs in C++ — no per-leaf Python object, attribute lookup, or boundary
+        crossing — and fills the output arrays in a single pass. Occupied leaves are
+        a subset of all nodes, so the buffers are over-allocated to ``size()`` (an
+        O(1) node counter — ``getNumLeafNodes()`` would cost a second full tree
+        traversal) and sliced to the number kept. ``np.empty`` does not zero, so the
+        over-allocation is just a malloc.
+        """
+        cdef size_t cap = self.thisptr.size()
+        cdef np.ndarray[np.float32_t, ndim=1] xs = np.empty(cap, dtype=np.float32)
+        cdef np.ndarray[np.float32_t, ndim=1] ys = np.empty(cap, dtype=np.float32)
+        cdef np.ndarray[np.float32_t, ndim=1] zs = np.empty(cap, dtype=np.float32)
+        cdef np.ndarray[np.float32_t, ndim=1] sizes = np.empty(cap, dtype=np.float32)
+        cdef np.ndarray[np.float32_t, ndim=1] occs = np.empty(cap, dtype=np.float32)
+        cdef defs.OccupancyOcTreeBase[defs.OcTreeNode].leaf_iterator it = \
+            self.thisptr.begin_leafs(0)
+        cdef defs.OccupancyOcTreeBase[defs.OcTreeNode].leaf_iterator end = \
+            self.thisptr.end_leafs()
+        cdef Py_ssize_t i = 0
+        cdef double occ, sz
+        while it != end:
+            occ = deref(it).getOccupancy()      # operator* -> OcTreeNode&
+            sz = it.getSize()
+            if occ >= occupancy_floor and (max_size <= 0.0 or sz <= max_size):
+                xs[i] = <float>it.getX()
+                ys[i] = <float>it.getY()
+                zs[i] = <float>it.getZ()
+                sizes[i] = <float>sz
+                occs[i] = <float>occ
+                i += 1
+            inc(it)
+        return xs[:i], ys[:i], zs[:i], sizes[:i], occs[:i]
+
     def begin_tree(self, maxDepth=0):
         """Return a simplified tree iterator"""
         return SimpleTreeIterator(self, maxDepth)
